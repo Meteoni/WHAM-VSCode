@@ -43,6 +43,7 @@ export interface EntryState {
   runtime?: {
     id?: string;
     installed: boolean;
+    checkingInstalled?: boolean;
     enabled: boolean;
     changesPending: boolean;
     compileStatus?: CompileStatus;

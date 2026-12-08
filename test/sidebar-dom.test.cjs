@@ -198,3 +198,16 @@ test('card controls still send their actions after updates', () => {
     ]
   );
 });
+
+test('the Enabled control shows Checking while WHAM looks up a newly identified mod', () => {
+  const { post, card } = sidebar();
+  const mod = entry('a');
+  post(stateMessage([{ ...mod, runtime: { ...mod.runtime, installed: false, checkingInstalled: true } }]));
+  assert.match(card('a').querySelector('.runtime-toggle').textContent, /Checking…/);
+  assert.equal(card('a').querySelector('[role="switch"]').disabled, true);
+  assert.equal(card('a').querySelector('[role="switch"]').getAttribute('aria-busy'), 'true');
+  post(stateMessage([{ ...mod, runtime: { ...mod.runtime, enabled: true } }]));
+  assert.match(card('a').querySelector('.runtime-toggle').textContent, /Enabled/);
+  assert.equal(card('a').querySelector('[role="switch"]').disabled, false);
+  assert.equal(card('a').querySelector('[role="switch"]').checked, true);
+});

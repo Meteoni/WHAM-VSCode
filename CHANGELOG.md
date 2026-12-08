@@ -1,5 +1,10 @@
 # Changes
 
+## 1.8.1
+
+- The read-only Draft preview loads README images from their original HTTPS URLs first. Eligible Imgur and raw GitHub images retry once through Windhawk’s mirror.
+- WHAM checks Windhawk for the installed local build when it discovers a mod or resolves a changed `@id`. The Enabled control shows **Checking…** while the lookup runs.
+
 ## 1.8.0
 
 - Improve contrast for WHAM’s sidebar and preview controls, focus indicators, and status messages in VS Code’s built-in themes.
