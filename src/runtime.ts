@@ -43,7 +43,7 @@ export interface RuntimeHost {
   /** Offer to save unsaved relevant files; false when the user declines. */
   saveRelevant(state: ProjectState): Promise<boolean>;
   enqueue(state: ProjectState, targets: string[]): Promise<void>;
-  refreshDraft(state: ProjectState, entries?: EntryState[]): Promise<void>;
+  refreshDraft(state: ProjectState, entries?: EntryState[], checkNewIds?: boolean): Promise<void>;
   refreshEditorConfiguration(state: ProjectState): Promise<void>;
   /** How to elevate Windhawk CLI calls; one choice for the selected installation. */
   installationPreferences(state: ProjectState): InstallationPreferences;
@@ -100,6 +100,8 @@ export function parseCompilerArguments(argumentsJson: string, file: string): str
 export function createRuntimeOperations(host: RuntimeHost) {
   /** The entry running an operation on each installed mod, keyed by installedModKey. */
   const installedOperations = new Map<string, EntryState>();
+  // A slow lookup can finish after a newer lookup, even if an ID changes away and back.
+  const installedReads = new WeakMap<EntryState, symbol>();
   const stopped = (state: ProjectState) => host.isDisposed() || !!state.removed;
   const { tools, log } = host;
 
@@ -110,6 +112,48 @@ export function createRuntimeOperations(host: RuntimeHost) {
     const key = installedModKey(state.editor.installationPath, entry.runtime.id);
     entry.runtime.compileStatus = compileStatus(entry, host.compiledSnapshots()[key]);
     entry.runtime.changesPending = entry.runtime.compileStatus === 'uncompiled';
+  };
+
+  const refreshInstalled = async (state: ProjectState, entries: EntryState[]) => {
+    const installation = state.windhawk;
+    if (stopped(state) || !installation || state.editor.installationPath !== installation.root) return;
+    let checking = false;
+    const reads = entries.map(async entry => {
+      if (!entry.runtime) return;
+      const id = entry.runtime.id;
+      const request = Symbol();
+      installedReads.set(entry, request);
+      let installed: EntryState['installed'];
+      let readError: string | undefined;
+      if (installation.cli && id) {
+        if (!entry.installed && !entry.runtime.checkingInstalled) {
+          entry.runtime.checkingInstalled = true;
+          checking = true;
+        }
+        try {
+          installed = await tools.readInstalledMod(installation.root, id);
+        } catch (error) {
+          readError = (error as Error).message;
+        }
+      }
+      if (
+        stopped(state) ||
+        installedReads.get(entry) !== request ||
+        state.windhawk !== installation ||
+        state.editor.installationPath !== installation.root ||
+        state.entries.get(entry.path) !== entry ||
+        entry.runtime?.id !== id
+      )
+        return;
+      entry.installed = installed;
+      entry.runtime.checkingInstalled = undefined;
+      if (installation.cli && id) entry.runtime.error = readError ?? entry.buildError;
+      entry.runtime.installed = !!installed?.config;
+      entry.runtime.enabled = !!installed?.config && !installed.config.disabled;
+      updateCompileStatus(state, entry);
+    });
+    if (checking) host.publish();
+    await Promise.all(reads);
   };
 
   /** Re-inspect the installation when its CLI or core changed, then read each mod's installed state. */
@@ -139,33 +183,8 @@ export function createRuntimeOperations(host: RuntimeHost) {
     const installation = { ...detected, installationPreferences: state.editor.installationPreferences };
     state.windhawk = installation;
     state.windhawkStamp = stamp;
-    if (needsInspection) await host.refreshDraft(state);
-    const entries = [...state.entries.values()];
-    await Promise.all(
-      entries.map(async entry => {
-        if (!entry.runtime) return;
-        if (!installation.cli || !entry.runtime.id) {
-          entry.installed = undefined;
-          return;
-        }
-        try {
-          entry.installed = await tools.readInstalledMod(root, entry.runtime.id);
-          entry.runtime.error = entry.buildError;
-        } catch (error) {
-          entry.installed = undefined;
-          entry.runtime.error = (error as Error).message;
-        }
-      })
-    );
-    for (const entry of entries) {
-      if (!entry.runtime) continue;
-      entry.runtime.installed = !!entry.installed?.config;
-      entry.runtime.enabled = !!entry.installed?.config && !entry.installed.config.disabled;
-      updateCompileStatus(state, entry);
-      entry.runtime.busy = !!entry.busy;
-      entry.runtime.operation = entry.busy;
-      entry.runtime.stopping = entry.stopping;
-    }
+    if (needsInspection) await host.refreshDraft(state, undefined, false);
+    await refreshInstalled(state, [...state.entries.values()]);
     await host.refreshEditorConfiguration(state);
     host.publish();
   };
@@ -271,7 +290,7 @@ export function createRuntimeOperations(host: RuntimeHost) {
       host.showError(entry.buildError);
     } finally {
       try {
-        await host.refreshDraft(state, [entry]);
+        await host.refreshDraft(state, [entry], testOnly);
         if (!testOnly)
           for (const project of host.projects()) {
             if (
@@ -425,6 +444,7 @@ export function createRuntimeOperations(host: RuntimeHost) {
 
   return {
     updateCompileStatus,
+    refreshInstalled,
     refreshRuntime,
     compileMod,
     enableMod,

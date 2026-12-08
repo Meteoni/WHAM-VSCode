@@ -54,7 +54,7 @@ export function createDetailsView(
     heldData = data;
     heldEpoch++;
     const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${webview.cspSource} 'nonce-${nonce}'; style-src ${webview.cspSource} 'unsafe-inline'; connect-src ${webview.cspSource}; img-src ${webview.cspSource} https: data:; font-src ${webview.cspSource} data:; form-action 'none';">`;
-    webview.html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base href="${base}">${policy}<style>${styles}</style></head><body data-content="panel">
+    webview.html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base href="${base}">${policy}<style>${styles}</style></head><body data-content="panel" data-wham-preview>
       <div id="wham-header">
         ${callbacks.onNavigate ? '<nav class="wham-navigation" aria-label="Main navigation"><button data-sidebar-page="project" aria-current="page">Project</button><button data-sidebar-page="settings">Settings</button><button data-sidebar-page="setup">Setup</button></nav>' : ''}
         <div class="wham-toolbar" role="toolbar" aria-label="Draft preview controls" title="Preview the source README and default settings.">

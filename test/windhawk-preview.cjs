@@ -8,13 +8,54 @@ const { parseDraftSource } = require('../dist/metadata');
 const windhawk = require('../dist/windhawk');
 (async () => {
   const [playwrightPath, chromium] = process.argv.slice(2);
+  const images = {
+    'Fresh GitHub image': 'https://raw.githubusercontent.com/example/screenshots/main/fresh.png?rev=2&size=3',
+    'Fresh Imgur image': 'https://i.imgur.com/fresh.png',
+    'Archived image': 'https://i.imgur.com/archived.png',
+    'Invalid origin response': 'https://raw.githubusercontent.com/example/screenshots/main/archived.png',
+    'Direct HTTPS image': 'https://screenshots.example/image.png',
+    'Missing image': 'https://i.imgur.com/missing.png',
+    'Plain HTTP image': 'http://screenshots.example/insecure.png'
+  };
+  const imageMarkdown = Object.entries(images)
+    .map(([alt, url]) => `![${alt}](${url})`)
+    .join('\n\n');
   const source =
-    '// ==WindhawkMod==\n// @id wham-preview-test\n// @name WHAM Preview Test\n// @version 1.0\n// ==/WindhawkMod==\n// ==WindhawkModReadme==\n/*\n# Preview heading\n\n**Formatted text** in the pinned Windhawk renderer.\n<script>window.hacked = true</script>\n*/\n// ==/WindhawkModReadme==\n// ==WindhawkModSettings==\n/*\n- enabled: true\n  $name: Enabled setting\n- amount: 3\n  $name: Amount\n*/\n// ==/WindhawkModSettings==\n';
+    '// ==WindhawkMod==\n// @id wham-preview-test\n// @name WHAM Preview Test\n// @version 1.0\n// ==/WindhawkMod==\n// ==WindhawkModReadme==\n/*\n# Preview heading\n\n**Formatted text** in the pinned Windhawk renderer.\n\n' +
+    imageMarkdown +
+    '\n\n<script>window.hacked = true</script>\n*/\n// ==/WindhawkModReadme==\n// ==WindhawkModSettings==\n/*\n- enabled: true\n  $name: Enabled setting\n- amount: 3\n  $name: Amount\n*/\n// ==/WindhawkModSettings==\n';
   const parsed = parseDraftSource(source, 'src/mod.cpp', 'en');
   const renderer = path.resolve('media/windhawk-renderer');
   const browser = await require(playwrightPath).chromium.launch({ executablePath: chromium, headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1100, height: 850 } });
+    const mirror = url => 'https://mods.windhawk.net/images/' + url.slice('https://'.length);
+    const imageRequests = [];
+    await page.route(
+      /^https?:\/\/(?:mods\.windhawk\.net\/images\/|raw\.githubusercontent\.com\/example\/|i\.imgur\.com\/|screenshots\.example\/)/,
+      async route => {
+        const url = route.request().url();
+        imageRequests.push(url);
+        if (
+          [
+            images['Fresh GitHub image'],
+            images['Fresh Imgur image'],
+            mirror(images['Archived image']),
+            mirror(images['Invalid origin response']),
+            images['Direct HTTPS image']
+          ].includes(url)
+        ) {
+          await route.fulfill({
+            contentType: 'image/svg+xml',
+            body: '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"><rect width="12" height="8"/></svg>'
+          });
+        } else if (url === images['Invalid origin response']) {
+          await route.fulfill({ contentType: 'text/html', body: '<p>Not an image</p>' });
+        } else {
+          await route.fulfill({ status: 404, body: '' });
+        }
+      }
+    );
     const messages = [],
       errors = [],
       actions = [],
@@ -199,6 +240,32 @@ const windhawk = require('../dist/windhawk');
     assert.deepEqual(await toolbarSize(), before, 'Vendor styles must not resize the WHAM toolbar');
     assert.equal(await preview.locator('strong').filter({ hasText: 'Formatted text' }).count(), 1);
     assert.equal(await page.evaluate(() => window.hacked), undefined, 'README scripts cannot execute');
+    for (const [alt, expectedSrc, width] of [
+      ['Fresh GitHub image', images['Fresh GitHub image'], 12],
+      ['Fresh Imgur image', images['Fresh Imgur image'], 12],
+      ['Archived image', mirror(images['Archived image']), 12],
+      ['Invalid origin response', mirror(images['Invalid origin response']), 12],
+      ['Direct HTTPS image', images['Direct HTTPS image'], 12],
+      ['Missing image', mirror(images['Missing image']), 0],
+      ['Plain HTTP image', images['Plain HTTP image'], 0]
+    ]) {
+      const image = preview.getByRole('img', { name: alt, exact: true });
+      await page.waitForFunction(
+        ([alt, expectedSrc]) =>
+          [...document.images].some(img => img.alt === alt && img.src === expectedSrc && img.complete),
+        [alt, expectedSrc],
+        { timeout: 5000 }
+      );
+      assert.equal(await image.evaluate(img => img.naturalWidth), width, alt);
+    }
+    for (const alt of ['Fresh GitHub image', 'Fresh Imgur image'])
+      assert.ok(!imageRequests.includes(mirror(images[alt])), 'A working original needs no mirror request');
+    for (const alt of ['Archived image', 'Invalid origin response', 'Missing image'])
+      assert.deepEqual(
+        imageRequests.filter(url => [images[alt], mirror(images[alt])].includes(url)),
+        [images[alt], mirror(images[alt])]
+      );
+    assert.ok(!imageRequests.includes(images['Plain HTTP image']), 'CSP blocks plain HTTP');
     assert.deepEqual(await preview.getByRole('tab').allTextContents(), ['Details', 'Settings']);
     for (const id of [
       'app-header',

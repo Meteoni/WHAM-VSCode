@@ -221,14 +221,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     },
     saveRelevant: state => saveRelevant(state),
     enqueue: (state, targets) => enqueue(state, targets),
-    refreshDraft: (state, entries) => refreshDraft(state, entries),
+    refreshDraft: (state, entries, checkNewIds) => refreshDraft(state, entries, checkNewIds),
     refreshEditorConfiguration: state => refreshEditorConfiguration(state),
     installationPreferences: state => state.windhawk?.installationPreferences ?? state.editor.installationPreferences,
     compiledSnapshots: () => context.globalState.get<Record<string, CompiledSnapshot>>('compiledSnapshots', {}),
     saveCompiledSnapshots: builds => context.globalState.update('compiledSnapshots', builds),
     tools: { inspectWindhawk, readInstalledMod, runWindhawkCli, runWindhawkProcess, checkModBuild }
   });
-  const { updateCompileStatus, refreshRuntime, compileMod, enableMod, verify, stopOperation } = runtime;
+  const { updateCompileStatus, refreshInstalled, refreshRuntime, compileMod, enableMod, verify, stopOperation } =
+    runtime;
   const virtual = (label: string, bytes: Buffer | string): vscode.Uri => {
     const uri = vscode.Uri.from({ scheme: 'wham-preview', path: `/${++previewId}/${path.basename(label)}` });
     previews.set(uri.toString(), bytes.toString());
@@ -354,7 +355,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       presentDiagnostics: () => presentDiagnostics(),
       saveHashes: hashes => context.workspaceState.update('outputHashes', hashes),
       gitStatus: root => gitStatus(root, gitExecutable()),
-      refreshDraft: (state, entries) => refreshDraft(state, entries),
+      refreshDraft: (state, entries, checkNewIds) => refreshDraft(state, entries, checkNewIds),
       refreshRuntime: state => refreshRuntime(state),
       refreshEditorConfiguration: state => refreshEditorConfiguration(state),
       editorFilesChanged: async state => {
@@ -423,10 +424,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     for (const document of dirty) if (!(await document.save())) return false;
     return true;
   };
-  // Draft preparation reads project source; it never queries installed mod state.
-  const refreshDraft = async (state: ProjectState, entries = [...state.entries.values()]) => {
+  // Query the CLI when this Draft identifies a new local mod, unless the caller will poll all entries.
+  const refreshDraft = async (state: ProjectState, entries = [...state.entries.values()], checkNewIds = true) => {
     if (disposed || state.removed) return;
     const root = state.editor.installationPath;
+    const entriesWithNewIds: EntryState[] = [];
     // Draft dependencies are keyed by canonical path (symlinks, junctions, subst drives and
     // 8.3 names resolved), but editors use the workspace path. Match unsaved buffers by both.
     const canonicalKey = (file: string) => (process.platform === 'win32' ? file.toLowerCase() : file);
@@ -507,7 +509,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         }
         const id = parsed.metadata?.id;
         const modId = localModId(id);
-        if (entry.runtime?.id !== modId) entry.installed = undefined;
         const config = JSON.stringify(state.project.config);
         let reuse = !!entry.draft?.bytes && entry.draftConfig === config && !entry.draftInvalidated;
         if (reuse)
@@ -525,16 +526,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         if (!reuse) entry.draft = await generateEntry(state.project, entry.path, overlay);
         entry.draftConfig = config;
         entry.draftInvalidated = false;
+        const idChanged = entry.runtime?.id !== modId;
+        if (idChanged) entry.installed = undefined;
         entry.runtime = {
           id: modId,
           installed: !!entry.installed?.config,
+          checkingInstalled: idChanged ? undefined : entry.runtime?.checkingInstalled,
           enabled: !!entry.installed?.config && !entry.installed.config.disabled,
           changesPending: false,
           busy: !!entry.busy,
           operation: entry.busy,
           stopping: entry.stopping,
-          error: modId ? (entry.buildError ?? entry.runtime?.error) : 'Add a valid @id before compiling.'
+          error: modId
+            ? (entry.buildError ?? (idChanged ? undefined : entry.runtime?.error))
+            : 'Add a valid @id before compiling.'
         };
+        if (idChanged && modId) entriesWithNewIds.push(entry);
         updateCompileStatus(state, entry);
         await reconcileOutput(state, entry);
         if (sidebarDetails?.entry === entry.path)
@@ -560,7 +567,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     }
     presentDiagnostics();
-    publish();
+    if (checkNewIds && state.windhawk?.cli && entriesWithNewIds.length)
+      void refreshInstalled(state, entriesWithNewIds)
+        .then(publish)
+        .catch(error => log.appendLine(String(error)));
+    else publish();
   };
   // Poll after runtime actions/focus changes, independently of source edits or preview refresh.
   const rememberProject = async (root: string) => {

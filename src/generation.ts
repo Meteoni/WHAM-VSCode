@@ -36,7 +36,7 @@ export interface GenerationHost {
   saveHashes(hashes: Record<string, string>): PromiseLike<unknown>;
   gitStatus(root: string): Promise<ProjectState['git']>;
   /** Rebuild previews, metadata and runtime views for these entries (includes their output status). */
-  refreshDraft(state: ProjectState, entries?: EntryState[]): Promise<void>;
+  refreshDraft(state: ProjectState, entries?: EntryState[], checkNewIds?: boolean): Promise<void>;
   /** Re-read installed mod state from Windhawk. */
   refreshRuntime(state: ProjectState): Promise<void>;
   /** Re-check whether generated editor configuration needs applying. */
@@ -127,7 +127,7 @@ export function createGenerationPipeline(host: GenerationHost, storedHashes: Rec
             .map(file => state.entries.get(file))
             .filter((entry): entry is EntryState => !!entry);
           state.draftPending.clear();
-          if (entries.length) await host.refreshDraft(state, entries);
+          if (entries.length) await host.refreshDraft(state, entries, !poll);
           if (poll) await host.refreshRuntime(state);
         })
         .catch(error => {
@@ -273,7 +273,11 @@ export function createGenerationPipeline(host: GenerationHost, storedHashes: Rec
           }
         }
         await host.saveHashes(storedHashes);
-        await host.refreshDraft(state, entries);
+        const drafts =
+          options.refreshProject !== false && targets
+            ? [...state.entries.values()].filter(entry => !entry.runtime || targets.includes(entry.path))
+            : entries;
+        await host.refreshDraft(state, drafts);
         if (options.refreshProject === false) state.git = await host.gitStatus(state.project.root);
       } catch (error) {
         state.error = (error as Error).message;

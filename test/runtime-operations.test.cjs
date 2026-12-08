@@ -289,3 +289,28 @@ test('refreshRuntime reads installed state for each entry and reports read error
   );
   assert.deepEqual(reads, ['local@demo-mod', 'local@demo-mod']);
 });
+
+test('an earlier lookup cannot replace installed state after an ID changes away and back', async () => {
+  const { state, entry } = projectState();
+  let finishFirstRead;
+  const firstRead = new Promise(resolve => {
+    finishFirstRead = resolve;
+  });
+  let reads = 0;
+  const { runtime } = harness([state], {
+    readInstalledMod: async () => {
+      if (++reads === 1) return firstRead;
+      return { config: { disabled: false, libraryFileName: 'new.dll' } };
+    }
+  });
+  const pending = runtime.refreshInstalled(state, [entry]);
+  entry.runtime.id = 'local@other-mod';
+  await runtime.refreshInstalled(state, [entry]);
+  entry.runtime.id = 'local@demo-mod';
+  await runtime.refreshInstalled(state, [entry]);
+  finishFirstRead({ config: null });
+  await pending;
+  assert.equal(entry.installed.config.libraryFileName, 'new.dll');
+  assert.equal(entry.runtime.enabled, true);
+  assert.equal(entry.runtime.checkingInstalled, undefined);
+});

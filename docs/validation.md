@@ -1,3 +1,9 @@
+## 1.8.1 — 2026-12-08
+
+- All 131 regression tests passed locally. The installed-state cases cover new entries in After Save and Manual modes, explicit discovery, ID changes, missing mods, read errors, and a late reply after an ID changes away and back.
+- Chromium passed the Draft image matrix with controlled responses for direct HTTPS images, missing or invalid original responses, a working mirror, failure at both URLs, and blocked HTTP. Read-only settings, theme changes, and sidebar interactions also passed.
+- All nine VS Code host checks passed, including the native Windhawk parser and bundled Discover renderer. The rebuilt renderer passed its TypeScript check and all 58 bundled asset hashes matched.
+
 ## 1.8.0 — 2026-11-27
 
 - All 128 regression tests passed locally, in repeated full runs, and on the GitHub Actions workflow, which also checks formatting and lint. The extension and runtime integration tests passed repeated consecutive runs after each change. New cases cover settings targets and the one-time migration of stored preferences, rejected or partly failed settings writes, automatic generation queued across a switch to Manual, operations keeping the installation and elevation they started with, the language service read from editor files, orphaned outputs recognised from their recovery footer, and the warning for Git-tracked machine-specific editor files, using real temporary repositories.

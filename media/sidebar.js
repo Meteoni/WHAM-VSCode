@@ -426,9 +426,13 @@ function createEntryCard(entry) {
   enabled.setAttribute('aria-label', 'Enable installed ' + (fields.name?.[0] || entry.label));
   enabled.checked = entry.runtime?.enabled === true;
   enabled.disabled = !entry.runtime?.installed || !!entry.runtime?.busy;
-  toggle.title = entry.runtime?.installed
-    ? 'Enable or disable the installed build. Draft edits need compilation first.'
-    : 'Compile this mod before enabling it.';
+  const checkingInstalled = entry.runtime?.checkingInstalled === true;
+  if (checkingInstalled) enabled.setAttribute('aria-busy', 'true');
+  toggle.title = checkingInstalled
+    ? 'Checking Windhawk for an installed build.'
+    : entry.runtime?.installed
+      ? 'Enable or disable the installed build. Draft edits need compilation first.'
+      : 'Compile this mod before enabling it.';
   enabled.addEventListener('change', () => {
     send('enable', { entry: entry.path, enabled: enabled.checked });
     enabled.checked = entry.runtime?.enabled === true;
@@ -439,9 +443,11 @@ function createEntryCard(entry) {
         ? 'Enabling…'
         : entry.runtime?.operation === 'disable'
           ? 'Disabling…'
-          : entry.runtime?.enabled
-            ? 'Enabled'
-            : 'Disabled'
+          : checkingInstalled
+            ? 'Checking…'
+            : entry.runtime?.enabled
+              ? 'Enabled'
+              : 'Disabled'
     ),
     enabled
   );

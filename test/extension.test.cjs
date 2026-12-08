@@ -64,7 +64,7 @@ test('adapter sidebar, serialized saves, dependencies, output protection and con
     // VS Code settings as user-level values, and the target of each write.
     vscodeSettings = {},
     settingTargets = {};
-  let onSettings, beforeSettingWrite, beforeInspectInstallation, runtimeCalls, editorGitChecks;
+  let onSettings, beforeSettingWrite, beforeInspectInstallation, installedRead, runtimeCalls, editorGitChecks;
   const workspaceSettings = {};
   const disposable = () => ({ dispose() {} });
   const Uri = {
@@ -210,10 +210,12 @@ test('adapter sidebar, serialized saves, dependencies, output protection and con
           await beforeInspectInstallation?.(root);
           return installation;
         },
-        readInstalledMod: (root, id) =>
-          runtimeCalls && id === 'local@settings-race'
+        readInstalledMod: (root, id) => {
+          if (installedRead) return installedRead(root, id);
+          return runtimeCalls && id === 'local@settings-race'
             ? Promise.resolve({ config: { disabled: true } })
-            : windhawk.readInstalledMod(root, id),
+            : windhawk.readInstalledMod(root, id);
+        },
         runWindhawkCli: async (root, args, input, onOutput, signal, elevation) => {
           if (!runtimeCalls) return windhawk.runWindhawkCli(root, args, input, onOutput, signal, elevation);
           runtimeCalls.push({ root, action: args[1], elevation });
@@ -510,6 +512,99 @@ test('adapter sidebar, serialized saves, dependencies, output protection and con
       }
     });
     onFolders({ added: [], removed: [{ uri: Uri.file(unconfiguredRoot) }] });
+    await t.test('new files and changed mod IDs check Windhawk without a focus or compile action', async () => {
+      const runtimeRoot = path.join(root, 'installed-identity');
+      const sourceDirectory = path.join(runtimeRoot, 'src');
+      const config = path.join(runtimeRoot, 'windhawk-amalgamation.json');
+      const first = path.join(sourceDirectory, 'first.wh.cpp');
+      const second = path.join(sourceDirectory, 'second.cpp');
+      const source = (id, version = '1.0') =>
+        '// ==WindhawkMod==\n// @id ' +
+        id +
+        '\n// @name Installed identity\n// @version ' +
+        version +
+        '\n// ==/WindhawkMod==\nint mod;\n';
+      const runtimeFor = entry => project(runtimeRoot)?.entries.find(item => item.path === entry)?.runtime;
+      const reads = [];
+      let releaseFirstRead;
+      const firstRead = new Promise(resolve => {
+        releaseFirstRead = resolve;
+      });
+      await fs.mkdir(sourceDirectory, { recursive: true });
+      await fs.writeFile(config, JSON.stringify(defaults));
+      runtimeCalls = [];
+      installedRead = async (installation, id) => {
+        assert.equal(installation, normalComputerSettings.installationPath);
+        reads.push(id);
+        if (id === 'local@enabled' && reads.length === 1) await firstRead;
+        if (id === 'local@denied') throw new Error('Config read denied');
+        return {
+          config: ['local@enabled', 'local@disabled'].includes(id) ? { disabled: id === 'local@disabled' } : null
+        };
+      };
+      try {
+        onFolders({ added: [{ uri: Uri.file(runtimeRoot) }], removed: [] });
+        await settle(() => project(runtimeRoot)?.windhawk?.cli);
+        const watcher = watchers.find(item => item.root === runtimeRoot);
+        await fs.writeFile(first, source('enabled'));
+        watcher.create(Uri.file(first));
+        await settle(() => runtimeFor(first)?.checkingInstalled);
+        assert.equal(runtimeFor(first).installed, false);
+        releaseFirstRead();
+        await settle(() => runtimeFor(first)?.installed);
+        assert.equal(runtimeFor(first).checkingInstalled, undefined);
+        assert.equal(runtimeFor(first).enabled, true);
+        assert.equal(
+          runtimeFor(first).compileStatus,
+          'unknown',
+          'Installed and compiled-source freshness are distinct'
+        );
+        await fs.writeFile(config, JSON.stringify({ ...defaults, generate: 'manual' }));
+        watcher.change(Uri.file(config));
+        await settle(() => project(runtimeRoot)?.config.generate === 'manual');
+        await fs.writeFile(second, source('disabled'));
+        watcher.create(Uri.file(second));
+        await settle(() => runtimeFor(second)?.installed);
+        assert.equal(runtimeFor(second).enabled, false);
+        assert.ok(!reads.includes('enabled') && !reads.includes('disabled'), 'Lookup uses local Windhawk IDs');
+        const update = async id => {
+          await fs.writeFile(second, source(id));
+          onSave({ uri: Uri.file(second) });
+        };
+        await update('denied');
+        await settle(() => runtimeFor(second)?.error === 'Config read denied');
+        assert.equal(runtimeFor(second).installed, false);
+        assert.equal(runtimeFor(second).compileStatus, 'unknown');
+        await update('missing');
+        await settle(() => runtimeFor(second)?.compileStatus === 'uncompiled');
+        assert.equal(runtimeFor(second).installed, false);
+        assert.equal(runtimeFor(second).error, undefined);
+        await update('INVALID');
+        await settle(() => runtimeFor(second) && !runtimeFor(second).id);
+        assert.match(runtimeFor(second).error, /valid @id/);
+        await update('enabled');
+        await settle(() => runtimeFor(second)?.enabled);
+        assert.equal(runtimeFor(second).error, undefined);
+        await fs.writeFile(second, source('enabled', '1.1'));
+        onSave({ uri: Uri.file(second) });
+        await settle(
+          () => project(runtimeRoot)?.entries.find(item => item.path === second)?.metadata.fields.version[0] === '1.1'
+        );
+        assert.deepEqual(reads, ['local@enabled', 'local@disabled', 'local@denied', 'local@missing', 'local@enabled']);
+        const third = path.join(sourceDirectory, 'third.cpp');
+        await fs.writeFile(third, source('disabled'));
+        // Generating a different entry can discover the file before its watcher event arrives.
+        await receive({ action: 'generate', root: runtimeRoot, entry: first });
+        await settle(() => runtimeFor(third)?.installed);
+        assert.equal(runtimeFor(third).enabled, false);
+        assert.equal(reads.at(-1), 'local@disabled');
+      } finally {
+        releaseFirstRead();
+        onFolders({ added: [], removed: [{ uri: Uri.file(runtimeRoot) }] });
+        installedRead = undefined;
+        runtimeCalls = undefined;
+      }
+    });
     await t.test('an earlier runtime poll cannot overwrite a new Windhawk installation', async () => {
       const oldInstallation = normalComputerSettings.installationPath;
       const newInstallation = path.join(root, 'new-installation');
