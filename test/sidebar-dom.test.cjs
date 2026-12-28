@@ -211,3 +211,32 @@ test('the Enabled control shows Checking while WHAM looks up a newly identified 
   assert.equal(card('a').querySelector('[role="switch"]').disabled, false);
   assert.equal(card('a').querySelector('[role="switch"]').checked, true);
 });
+
+test('blank output round-trips as null and hides generation controls', () => {
+  const { dom, document, posted, post, card } = sidebar();
+  const state = stateMessage([entry('a')]);
+  post(state);
+  const field = document.querySelector('[name="outputDirectory"]');
+  assert.match(field.parentElement.textContent, /Leave blank if your files are already finished mods/);
+  field.value = '';
+  field.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  const save = field.form.querySelector('[type="submit"]');
+  save.click();
+  assert.equal(posted.at(-1).config.outputDirectory, null);
+  state.projects[0].config = { ...config, outputDirectory: null };
+  post({ type: 'saved', root });
+  post(state);
+  assert.equal(field.value, '');
+  assert.ok(save.disabled);
+  assert.ok(document.querySelector('[data-action="generateAll"]').hidden);
+  assert.equal(card('a').querySelector('[data-focus="generate"], .badge.current'), null);
+  post({ type: 'detailsFallback', entry: entry('a').path });
+  assert.deepEqual(
+    [...document.querySelectorAll('#mod-actions button')].map(button => button.textContent),
+    ['Source', 'Verify']
+  );
+  post(stateMessage([entry('a')]));
+  assert.ok(card('a').querySelector('[data-focus="generate"]'));
+  assert.match(document.getElementById('mod-actions').textContent, /Compare/);
+  dom.window.close();
+});

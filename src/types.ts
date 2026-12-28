@@ -8,7 +8,7 @@ export type UntrustedJson = any;
 export interface Configuration {
   formatVersion: 1;
   sourceDirectory: string;
-  outputDirectory: string;
+  outputDirectory: string | null;
   entries: string[];
   exclude: string[];
   includeDirectories: string[];

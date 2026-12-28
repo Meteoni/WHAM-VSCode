@@ -48,6 +48,10 @@ async function main(): Promise<void> {
   }
   if (!['generate', 'check'].includes(command)) throw new Error(`Unknown command: ${command}`);
   const project = await loadProject(path.resolve(args[0] ?? '.'));
+  if (project.config.outputDirectory === null) {
+    console.log('This project has no output to generate.');
+    return;
+  }
   const entries = await discoverEntries(project, nodeFiles);
   if (!entries.length) console.log('No matching .cpp entries found.');
   for (const entry of entries) {
@@ -58,7 +62,7 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       continue;
     }
-    const output = outputPath(project, entry);
+    const output = outputPath(project, entry)!;
     const existing = await readIfExists(output);
     if (command === 'check') {
       if (!existing?.equals(generated.bytes)) {

@@ -391,7 +391,7 @@ export function createRuntimeOperations(host: RuntimeHost) {
     const windhawkVersion = state.windhawk?.version;
     let executable: string | undefined,
       args: string[] = [];
-    const file = outputPath(state.project, entry.path);
+    const file = outputPath(state.project, entry.path) ?? entry.path;
     if (!root) {
       const compiler = await host.promptCompiler();
       if (!compiler) return;

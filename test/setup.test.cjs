@@ -429,3 +429,25 @@ test('custom Windhawk CompilerPath is shared by discovery, editor setup and buil
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test('setup and CLI skip output files for finished mods', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wham-finished-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  await fs.writeFile(path.join(root, 'windhawk-amalgamation.json'), JSON.stringify({ outputDirectory: null }));
+  const project = await setupProject(root, { initializeGit: false });
+  await assert.rejects(fs.stat(path.join(root, 'output')), /ENOENT/);
+  assert.doesNotMatch(await fs.readFile(path.join(root, '.gitignore'), 'utf8'), /\/(output|null)\//);
+  for (const file of ['Compiler/bin/clang++.exe', 'Compiler/bin/clangd.exe', 'Compiler/include/windhawk_api.h']) {
+    await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await fs.writeFile(path.join(root, file), '');
+  }
+  const files = await editorConfiguration(project, {
+    ...editorDefaults,
+    integration: 'clangd',
+    installationPath: root
+  });
+  assert.equal(parse(files.get('.vscode/settings.json').toString())['search.exclude'], undefined);
+  assert.ok(![...files.keys()].some(file => file.endsWith('/.clangd')));
+  for (const command of ['generate', 'check'])
+    assert.match(execFileSync(process.execPath, ['dist/cli.js', command, root]).toString(), /no output to generate/i);
+});

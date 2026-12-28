@@ -759,3 +759,19 @@ test('conditional pragma-once execution cannot manufacture an ordinary guard pro
     assert.ok(!/WHAM@5 (?:reference|fragment) \d+: src\/a.h/.test(source));
   }
 });
+
+test('single-file projects accept finished containers verbatim and reject null recovery layouts', async () => {
+  const bytes = await fs.readFile(path.join(__dirname, 'fixtures/repeated-v4.wh.cpp'));
+  assert.throws(() => validateConfig({ outputDirectory: '' }));
+  const { project, access } = fixture({ 'src/a.cpp': bytes }, { outputDirectory: null });
+  const entry = path.join(project.root, 'src/a.cpp');
+  assert.equal(outputPath(project, entry), undefined);
+  const result = await generateEntry(project, entry, access);
+  assert.deepEqual(result.bytes, bytes);
+  assert.deepEqual(result.spans, [{ path: entry, sourceLine: 0, outputStart: 0, outputEnd: bytes.toString().length }]);
+  assert.throws(
+    () =>
+      restoreSource(Buffer.from(bytes.toString().replace(/"outputDirectory":\s*"output"/, '"outputDirectory":null'))),
+    /output directory/i
+  );
+});

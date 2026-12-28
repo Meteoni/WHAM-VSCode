@@ -215,7 +215,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const argumentsJson = await vscode.window.showInputBox({
         title: 'Compiler arguments (JSON array)',
         value: JSON.stringify(['-std=c++23', '-fsyntax-only']),
-        prompt: 'Use {file} where the generated file belongs, or it will be appended.'
+        prompt: 'Use {file} where the file belongs, or it will be appended.'
       });
       return argumentsJson ? { executable, argumentsJson } : undefined;
     },
@@ -551,9 +551,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             entry: entry.path,
             source: entry.draft?.bytes?.toString() ?? source,
             parsed,
+            hasOutput: !!entry.output,
             outputBlocked: entry.status === 'blocked'
           });
       } catch (error) {
+        if (!entry.output) {
+          entry.status = 'stale';
+          entry.message = (error as Error).message;
+          entry.draft = undefined;
+        }
         entry.runtime = {
           ...entry.runtime,
           installed: entry.runtime?.installed ?? false,
@@ -670,6 +676,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       source: entry.draft?.bytes?.toString() ?? '',
       parsed:
         entry.parsed ?? parseDraftSource('', entry.path, previewLanguage(vscode.env?.language ?? 'en').toLowerCase()),
+      hasOutput: !!entry.output,
       outputBlocked: entry.status === 'blocked'
     };
     if (view) {
@@ -705,6 +712,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const result = await generateEntry(state.project, entry.path, nodeFiles);
     if (!result.bytes) throw new Error(result.diagnostics.map(item => item.message).join('\n'));
     const output = outputPath(state.project, entry.path);
+    if (!output) return;
     let actual = vscode.Uri.file(output);
     try {
       await fs.stat(output);
@@ -1209,7 +1217,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (current) return current;
     }
     const entries = [...state.entries.values()].filter(
-      entry => !onlyCurrent || !file || dependsOn(entry, file) || sameFile(outputPath(state.project, entry.path), file)
+      entry => !onlyCurrent || !file || dependsOn(entry, file) || sameFile(entry.output, file)
     );
     if (entries.length < 2) return entries[0];
     const picked = await vscode.window.showQuickPick(
@@ -1234,11 +1242,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // Validate filesystem containment before persisting new settings.
       const temporaryProject: Project = { root: state.project.root, config };
       await assertSafeDestination(state.project.root, config.sourceDirectory + '/.wham-probe');
-      await assertSafeDestination(state.project.root, config.outputDirectory + '/.wham-probe');
+      if (config.outputDirectory)
+        await assertSafeDestination(state.project.root, config.outputDirectory + '/.wham-probe');
       await discoverEntries(temporaryProject, nodeFiles);
       if (disposed || state.removed) throw new Error('This project was closed.');
       // A failed ignore update must leave the old layout in place. Brackets are literal in paths.
-      if (config.outputDirectory !== state.project.config.outputDirectory)
+      if (config.outputDirectory && config.outputDirectory !== state.project.config.outputDirectory)
         await appendIgnoreRules(temporaryProject, [`/${config.outputDirectory.replace(/[[\]]/g, '\\$&')}/`]);
       // Keep legacy timing until VS Code has accepted the settings needed by the rewritten file.
       await saveTiming(state, config, defaults);
@@ -1276,7 +1285,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await compare(state, entry);
         break;
       case 'restore':
-        await restore(outputPath(state.project, entry.path));
+        if (entry.output) await restore(entry.output);
         break;
       case 'discard':
         if (
@@ -1298,7 +1307,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         );
         break;
       case 'output':
-        await vscode.window.showTextDocument(vscode.Uri.file(outputPath(state.project, entry.path)));
+        if (entry.output) await vscode.window.showTextDocument(vscode.Uri.file(entry.output));
         break;
       case 'verify':
         await verify(state, entry);
@@ -1323,18 +1332,26 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const state = active();
     if (state) await configureEditor(state);
   });
-  register('generateAll', async () => {
+  const activeOutputProject = () => {
     const state = active();
+    if (state?.project.config.outputDirectory === null) {
+      void vscode.window.showInformationMessage('This project has no output directory.');
+      return;
+    }
+    return state;
+  };
+  register('generateAll', async () => {
+    const state = activeOutputProject();
     if (state && (await saveRelevant(state))) await enqueue(state);
   });
   register('generateCurrent', async () => {
-    const state = active();
+    const state = activeOutputProject();
     if (!state) return;
     const entry = await chooseEntry(state, true);
     if (entry && (await saveRelevant(state))) await enqueue(state, [entry.path]);
   });
   register('compare', async () => {
-    const state = active();
+    const state = activeOutputProject();
     if (!state) return;
     const entry = await chooseEntry(state);
     if (entry) await compare(state, entry);
@@ -1357,9 +1374,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         /\.(?:c|cc|cpp|cxx|c\+\+|h|hh|hpp|hxx|h\+\+|inl|inc|ipp|tpp|ixx|cppm)$/i.test(document.uri.fsPath));
     if (document && sourceDocument) {
       const file = document.uri.fsPath;
-      const related =
-        document.uri.scheme === 'file' &&
-        (dependsOn(entry, file) || sameFile(outputPath(state.project, entry.path), file));
+      const related = document.uri.scheme === 'file' && (dependsOn(entry, file) || sameFile(entry.output, file));
       if (!related) {
         const editorProject =
           document.uri.scheme === 'file'
@@ -1370,9 +1385,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         const otherMod =
           editorProject &&
           [...editorProject.entries.values()].some(
-            candidate =>
-              candidate !== entry &&
-              (dependsOn(candidate, file) || sameFile(outputPath(editorProject.project, candidate.path), file))
+            candidate => candidate !== entry && (dependsOn(candidate, file) || sameFile(candidate.output, file))
           );
         const name = entry.metadata?.fields.name?.[0] || path.basename(entry.path),
           confirm = 'Compile ' + name;
@@ -1599,7 +1612,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       let affected = false;
       for (const state of projects.values())
         for (const entry of state.entries.values()) {
-          if (sameFile(event.document.uri.fsPath, outputPath(state.project, entry.path))) {
+          if (sameFile(entry.output, event.document.uri.fsPath)) {
             affected = true;
             if (event.document.isDirty) {
               entry.status = 'blocked';

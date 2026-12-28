@@ -129,6 +129,7 @@ function readGenerationForm() {
   const config = { formatVersion: 1 };
   for (const name of ['sourceDirectory', 'outputDirectory', 'generate'])
     config[name] = form.elements.namedItem(name).value.trim();
+  config.outputDirectory ||= null;
   for (const name of ['entries', 'exclude', 'includeDirectories', 'externalIncludes'])
     config[name] = form.elements
       .namedItem(name)
@@ -193,7 +194,7 @@ const modActions = {
   restore: ['Recover…', 'Recover source files and output edits. Choose a destination and review before writing.'],
   verify: [
     'Verify',
-    'Check generated output using its compiler options and declared architectures. View results in the log.'
+    'Check the saved mod using its compiler options and declared architectures. View results in the log.'
   ],
   discard: [
     'Discard output edits…',
@@ -202,10 +203,11 @@ const modActions = {
 };
 
 /** What a card shows; the card is rebuilt only when this changes. */
-const cardKey = entry =>
+const cardKey = (entry, hasOutput) =>
   JSON.stringify([
     entry.path,
     entry.label,
+    hasOutput,
     entry.status,
     entry.message,
     entry.dependencies,
@@ -232,7 +234,7 @@ function syncChildren(parent, nodes) {
  * focus and hover survive state updates about other mods. A rebuilt card reopens its
  * compile menu and refocuses the same control.
  */
-function renderEntries(project) {
+function renderEntries(project, hasOutput) {
   const entries = document.getElementById('entries');
   const next = new Map(),
     nodes = [],
@@ -245,11 +247,11 @@ function renderEntries(project) {
     nodes.push(previous?.tagName === 'P' && previous.textContent === empty.textContent ? previous : empty);
   }
   for (const entry of project?.entries || []) {
-    const key = cardKey(entry),
+    const key = cardKey(entry, hasOutput),
       cached = cards.get(entry.path);
     let card = cached?.key === key ? cached.card : undefined;
     if (!card) {
-      card = createEntryCard(entry);
+      card = createEntryCard(entry, hasOutput);
       if (cached) restore.push([cached.card, card]);
     }
     next.set(entry.path, { key, card });
@@ -272,7 +274,7 @@ function renderEntries(project) {
 }
 
 /** Build one mod card. Controls carry data-focus so a rebuilt card can restore focus. */
-function createEntryCard(entry) {
+function createEntryCard(entry, hasOutput) {
   const card = document.createElement('article');
   card.className = 'entry';
   const top = document.createElement('div');
@@ -321,7 +323,8 @@ function createEntryCard(entry) {
     unknown.title = 'WHAM cannot confirm which source produced this build.';
     badges.append(unknown);
   }
-  badges.append(badge);
+  if (!hasOutput) badge.title = entry.message || entry.status;
+  if (hasOutput || entry.status !== 'current') badges.append(badge);
   top.append(name, badges);
   card.append(top);
   const filename = document.createElement('p');
@@ -384,7 +387,7 @@ function createEntryCard(entry) {
       'Test build',
       'Compile and link saved source into temporary DLLs without installing or enabling the mod.'
     ],
-    ['verify', 'Verify syntax', 'Check generated output for each declared architecture using its compiler options.'],
+    ['verify', 'Verify syntax', 'Check the saved mod for each declared architecture using its compiler options.'],
     ['stopCompile', 'Stop compilation', 'Cancel the current build or verification.']
   ]) {
     const button = document.createElement('button');
@@ -473,7 +476,7 @@ function createEntryCard(entry) {
   }
   const buttons = document.createElement('div');
   buttons.className = 'toolbar entry-actions';
-  for (const action of ['generate', 'open']) {
+  for (const action of hasOutput ? ['generate', 'open'] : ['open']) {
     const [label, tooltip] = modActions[action];
     const button = document.createElement('button');
     button.dataset.focus = action;
@@ -555,7 +558,9 @@ function render() {
   document.getElementById('settings-git-status').textContent = gitText;
   document.getElementById('count').textContent = String(project?.entries.length || 0);
   document.querySelector('[data-action="generateAll"]').disabled = !project?.entries.length || !!project?.error;
-  renderEntries(project);
+  const hasOutput = project?.config.outputDirectory !== null;
+  document.querySelector('[data-action="generateAll"]').hidden = !hasOutput;
+  renderEntries(project, hasOutput);
   if (selectedMod) {
     const metadata = selectedMod.metadata,
       fields = metadata?.fields || {};
@@ -563,7 +568,7 @@ function render() {
       fields['name:' + navigator.language]?.[0] || fields.name?.[0] || selectedMod.label;
     document.getElementById('mod-file').textContent = selectedMod.label;
     const actions = document.getElementById('mod-actions');
-    const actionsKey = JSON.stringify([selectedMod.path, selectedMod.status === 'blocked']);
+    const actionsKey = JSON.stringify([selectedMod.path, hasOutput, selectedMod.status === 'blocked']);
     if (actions.dataset.key !== actionsKey) {
       actions.dataset.key = actionsKey;
       actions.replaceChildren();
@@ -585,6 +590,7 @@ function render() {
         buttons.setAttribute('role', index === 0 ? 'group' : 'menu');
         buttons.setAttribute('aria-label', index === 0 ? 'Mod actions' : 'Output actions');
         for (const action of group) {
+          if (!hasOutput && action !== 'open' && action !== 'verify') continue;
           const [label, tooltip] = modActions[action];
           const button = document.createElement('button');
           button.textContent = label;
@@ -641,7 +647,7 @@ function render() {
       const input = form.elements.namedItem(name);
       if (!input) continue;
       if (typeof value === 'boolean') input.checked = value;
-      else input.value = Array.isArray(value) ? value.join('\n') : value;
+      else input.value = Array.isArray(value) ? value.join('\n') : (value ?? '');
     }
   if (project?.editor && !editorDirty)
     for (const [key, value] of Object.entries(project.editor)) {

@@ -43,6 +43,8 @@ Click a mod’s name to open its read-only Draft preview in the sidebar. Back re
 
 ## Authoring and generation
 
+If each file is already a finished mod, set **Source directory** to its folder (for example, `mods`) and leave **Output directory** blank. Compile and Test build use the saved file directly. Verify checks that file, and the preview follows your edits. WHAM leaves includes untouched and adds no recovery footer. Existing outputs stay on disk when you clear the field.
+
 ```text
 project/
   windhawk-amalgamation.json
@@ -66,6 +68,8 @@ Output edits are protected. **Mod Details → Compare** opens the existing outpu
 Include boundaries use short readable comments, such as `// WHAM@5 begin 1: src/includes/test.h` and `// WHAM@5 end 1`. Exact original directives and padding details are stored in a foldable recovery section at the end. Its lines stay within 120 characters, including long directives and configuration strings. Empty padding fields are omitted. Keep boundaries, synthetic guards, and the footer intact when editing an output. WHAM 1.7.0 reads v1 through [v5](format-v5.md); older WHAM versions cannot recover v5. Regenerating unchanged older output upgrades it to v5.
 
 ## Project configuration
+
+Set `"outputDirectory": null` for finished mods. Omitting the field defaults to `"output"`. An empty string is invalid. The default `**/*.cpp` glob includes `.wh.cpp` files.
 
 ```json
 {

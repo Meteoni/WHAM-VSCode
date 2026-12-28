@@ -34,7 +34,7 @@ const modActions = {
   output: ['Output', 'Open the generated .wh.cpp file.'],
   compare: ['Compare', 'Compare existing output with what saved source would generate.'],
   restore: ['Recover…', 'Recover source files and output edits. Choose a destination and review before writing.'],
-  verify: ['Verify', 'Check generated output with the configured Windhawk compiler.'],
+  verify: ['Verify', 'Check the saved mod with the configured Windhawk compiler.'],
   discard: ['Discard output edits…', 'Discard output edits and regenerate after confirmation.']
 };
 const more = document.createElement('details');
@@ -84,7 +84,9 @@ document.addEventListener('keydown', event => {
   }
 });
 const updateActions = () => {
-  document.querySelector('[data-mod-action="discard"]').hidden = !context.outputBlocked;
+  for (const action of ['generate', 'output', 'compare', 'restore', 'discard'])
+    document.querySelector(`[data-mod-action="${action}"]`).hidden =
+      context.hasOutput === false || (action === 'discard' && !context.outputBlocked);
 };
 updateActions();
 document.getElementById('open-windhawk').addEventListener('click', () => send({ action: 'openWindhawk' }));
