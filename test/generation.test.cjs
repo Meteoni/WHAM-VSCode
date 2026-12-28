@@ -7,8 +7,8 @@ const { defaults } = require('../dist/config');
 const { createGenerationPipeline } = require('../dist/generation');
 
 const settle = async state => {
-  // Debounced timers enqueue more work; wait until the queue stops changing.
-  for (let previous; previous !== state.queue;) {
+  // Debounced timers enqueue more work; wait until none is pending and the queue stops changing.
+  for (let previous; previous !== state.queue || state.pending.size;) {
     previous = state.queue;
     await new Promise(resolve => setTimeout(resolve, 40));
     await state.queue;
