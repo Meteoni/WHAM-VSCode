@@ -85,12 +85,15 @@ export function createGenerationPipeline(host: GenerationHost, storedHashes: Rec
   /** Set an entry's output status from the Draft and what is on disk. Used by Draft refreshes. */
   const reconcileOutput = async (state: ProjectState, entry: EntryState) => {
     const output = outputPath(state.project, entry.path);
-    if (host.isDirty(output)) {
+    if (output && host.isDirty(output)) {
       entry.status = 'blocked';
       entry.message = 'Output has unsaved edits.';
     } else if (relevantDirty(state, entry).length) {
       entry.status = 'pending';
       entry.message = 'Waiting for source buffers to be saved.';
+    } else if (!output) {
+      entry.status = entry.draft?.bytes ? 'current' : 'stale';
+      entry.message = entry.draft?.diagnostics.find(item => item.severity === 'error')?.message;
     } else {
       const existing = await readIfExists(output);
       if (existing && entry.draft?.bytes?.equals(existing)) {
@@ -146,11 +149,22 @@ export function createGenerationPipeline(host: GenerationHost, storedHashes: Rec
     state.project = await loadProject(state.project.root);
     const entries = await discoverEntries(state.project, nodeFiles);
     if (state.removed) return;
+    let droppedOwnership = false;
     for (const previous of [...state.entries.values()]) {
       const stillExists = entries.includes(previous.path);
       const nextOutput = stillExists ? outputPath(state.project, previous.path) : undefined;
       if (stillExists && nextOutput === previous.output) continue;
+      state.entries.delete(previous.path);
       const output = previous.output;
+      if (!output) continue;
+      if (
+        !state.project.config.outputDirectory ||
+        contained(path.join(state.project.root, state.project.config.sourceDirectory), output)
+      ) {
+        droppedOwnership ||= output in storedHashes;
+        delete storedHashes[output];
+        continue;
+      }
       try {
         const existing = await fs.readFile(output);
         if (ownedOutput(existing, previous, state.project.root) && !host.isDirty(output)) {
@@ -162,18 +176,25 @@ export function createGenerationPipeline(host: GenerationHost, storedHashes: Rec
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') host.log(String(error));
       }
-      state.entries.delete(previous.path);
     }
+    if (droppedOwnership) await host.saveHashes(storedHashes);
     for (const entry of entries)
-      if (!state.entries.has(entry))
+      if (!state.entries.has(entry)) {
+        const output = outputPath(state.project, entry);
         state.entries.set(entry, {
           path: entry,
-          output: outputPath(state.project, entry),
+          output,
           status: 'stale',
-          ownedHash: storedHashes[outputPath(state.project, entry)]
+          ownedHash: output ? storedHashes[output] : undefined
         });
-    for (const entry of state.entries.values())
-      entry.metadata = parseMetadata(host.dirtyText(entry.path) ?? (await fs.readFile(entry.path, 'utf8')), entry.path);
+      }
+    // Direct mods get their metadata from the Draft, which handles read failures per entry.
+    if (state.project.config.outputDirectory)
+      for (const entry of state.entries.values())
+        entry.metadata = parseMetadata(
+          host.dirtyText(entry.path) ?? (await fs.readFile(entry.path, 'utf8')),
+          entry.path
+        );
     state.error = undefined;
     state.git = await host.gitStatus(state.project.root);
     host.presentDiagnostics();
@@ -185,7 +206,7 @@ export function createGenerationPipeline(host: GenerationHost, storedHashes: Rec
     const canGenerate = () => !stopped(state) && (!automatic || host.timing(state).generate === 'onSave');
     if (!canGenerate()) return;
     const output = outputPath(state.project, entry.path);
-    if (host.isDirty(output)) {
+    if (output && host.isDirty(output)) {
       entry.status = 'blocked';
       entry.message = 'Output has unsaved edits. Save or revert it before regenerating.';
       host.publish();
@@ -197,9 +218,11 @@ export function createGenerationPipeline(host: GenerationHost, storedHashes: Rec
       host.publish();
       return;
     }
-    entry.status = 'generating';
     entry.message = undefined;
-    host.publish();
+    if (output) {
+      entry.status = 'generating';
+      host.publish();
+    }
     // Reuse the Draft when it was built from exactly the saved inputs.
     const result =
       entry.draft?.bytes &&
@@ -217,6 +240,10 @@ export function createGenerationPipeline(host: GenerationHost, storedHashes: Rec
     if (!result.bytes) {
       entry.status = 'stale';
       entry.message = result.diagnostics.find(item => item.severity === 'error')?.message;
+      return;
+    }
+    if (!output) {
+      entry.status = 'current';
       return;
     }
     const existing = await readIfExists(output);
@@ -314,7 +341,8 @@ export function createGenerationPipeline(host: GenerationHost, storedHashes: Rec
     for (const state of projects) {
       if (!contained(state.project.root, file)) continue;
       const source = path.join(state.project.root, state.project.config.sourceDirectory),
-        output = path.join(state.project.root, state.project.config.outputDirectory);
+        output =
+          state.project.config.outputDirectory && path.join(state.project.root, state.project.config.outputDirectory);
       if (editorFiles.some(local => sameFile(file, path.join(state.project.root, local)))) {
         state.queue = state.queue.then(async () => {
           if (stopped(state)) return;
@@ -326,7 +354,7 @@ export function createGenerationPipeline(host: GenerationHost, storedHashes: Rec
         });
         continue;
       }
-      if (contained(output, file)) {
+      if (output && contained(output, file)) {
         for (const entry of state.entries.values())
           if (sameFile(outputPath(state.project, entry.path), file)) {
             void fs

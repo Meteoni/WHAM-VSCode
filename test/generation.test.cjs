@@ -7,8 +7,8 @@ const { defaults } = require('../dist/config');
 const { createGenerationPipeline } = require('../dist/generation');
 
 const settle = async state => {
-  // Debounced timers enqueue more work; wait until the queue stops changing.
-  for (let previous; previous !== state.queue;) {
+  // Debounced timers enqueue more work; wait until none is pending and the queue stops changing.
+  for (let previous; previous !== state.queue || state.pending.size;) {
     previous = state.queue;
     await new Promise(resolve => setTimeout(resolve, 40));
     await state.queue;
@@ -314,4 +314,66 @@ test('debounced work does nothing once the project is removed', async () => {
   } finally {
     await p.cleanup();
   }
+});
+
+test('refresh preserves a previous output that became a source', async t => {
+  const p = await project({ 'src/a.cpp': 'int a;' }, { outputDirectory: 'mods' });
+  t.after(p.cleanup);
+  await p.pipeline.enqueue(p.state);
+  const file = 'mods/a.wh.cpp';
+  const bytes = await fs.readFile(p.at(file));
+  await p.write('windhawk-amalgamation.json', JSON.stringify({ ...defaults, sourceDirectory: 'mods' }));
+  await p.pipeline.refresh(p.state);
+  assert.deepEqual(await fs.readFile(p.at(file)), bytes);
+  assert.ok(p.entry(file));
+  assert.equal(p.hashes[p.at(file)], undefined);
+});
+
+test('blank output preserves sources and old outputs across refreshes', async t => {
+  const file = 'src/a.wh.cpp';
+  const p = await project({ [file]: 'int a;', 'src/b.cpp': 'int b;' }, { outputDirectory: null });
+  t.after(p.cleanup);
+  const stamp = (await fs.stat(p.at(file))).mtimeMs;
+  const configure = async (outputDirectory, exclude = []) => {
+    await p.write('windhawk-amalgamation.json', JSON.stringify({ outputDirectory, exclude }));
+    await p.pipeline.enqueue(p.state);
+    assert.equal(p.state.error, undefined);
+    assert.equal(await p.read(file), 'int a;');
+    assert.equal((await fs.stat(p.at(file))).mtimeMs, stamp);
+  };
+  await configure(null);
+  assert.equal(p.entry(file).output, undefined);
+  assert.equal(p.entry(file).status, 'current');
+  p.dirty.set(p.at(file), 'int edited;');
+  await p.pipeline.reconcileOutput(p.state, p.entry(file));
+  assert.equal(p.entry(file).status, 'pending');
+  p.dirty.clear();
+  await configure(null, ['a.wh.cpp']);
+  assert.equal(p.entry(file), undefined);
+  await configure('output');
+  const outputs = ['output/a.wh.cpp', 'output/b.wh.cpp'];
+  const before = await Promise.all(outputs.map(p.read));
+  assert.ok(before.every(Boolean));
+  const saves = p.events.saves;
+  await p.write('windhawk-amalgamation.json', JSON.stringify({ outputDirectory: null }));
+  await p.pipeline.refresh(p.state);
+  assert.ok(p.events.saves > saves, 'Sidebar refresh persists dropped ownership');
+  await configure(null);
+  assert.deepEqual(await Promise.all(outputs.map(p.read)), before);
+  assert.deepEqual(p.hashes, {});
+});
+
+test('an unreadable single-file mod becomes stale without stopping the project', async t => {
+  const p = await project(sources, { outputDirectory: null });
+  t.after(p.cleanup);
+  await p.pipeline.enqueue(p.state);
+  const read = fs.readFile;
+  t.mock.method(fs, 'readFile', async (file, ...args) => {
+    if (file === p.at('src/a.cpp')) throw new Error('Cannot read mod');
+    return read(file, ...args);
+  });
+  await p.pipeline.enqueue(p.state);
+  assert.equal(p.entry('src/a.cpp').status, 'stale');
+  assert.equal(p.entry('src/b.cpp').status, 'current');
+  assert.equal(p.state.error, undefined);
 });

@@ -321,6 +321,11 @@ export async function generateEntry(project: Project, entryPath: string, files: 
       result.dependencies.set(canonical, hash);
       const decoded = utf8(bytes),
         bom = decoded.startsWith('\uFEFF');
+      if (project.config.outputDirectory === null) {
+        result.bytes = bytes;
+        result.spans.push({ path: file, sourceLine: 0, outputStart: 0, outputEnd: decoded.length });
+        return { body: decoded };
+      }
       manifestFiles.set(display, { path: display, hash, bom });
       if (manifestFiles.size > limits.files)
         throw new Error(`More than ${limits.files} source files participate in one entry.`);
@@ -557,6 +562,7 @@ export async function generateEntry(project: Project, entryPath: string, files: 
       return { body: stack.length === 0 && bom ? '\uFEFF' + output : output };
     };
     const { body } = await expand(path.resolve(entryPath), [], true, 0);
+    if (project.config.outputDirectory === null) return result;
     if (result.diagnostics.some(item => item.severity === 'error')) return result;
     const root = portableRelative(project.root, entryPath);
     const rootRelative = path.posix.relative(project.config.sourceDirectory, root);
@@ -660,6 +666,7 @@ export function restoreSource(bytes: Buffer): RestoreResult {
   portablePath(manifest.root);
   // Newer footers omit generation timing; recovered projects get the defaults.
   manifest.config = validateConfig(manifest.config);
+  if (manifest.config.outputDirectory === null) throw new Error('Recovery requires an output directory.');
   if (manifest.tail !== '' && manifest.tail !== '\n') throw new Error('Invalid root padding.');
   const fileRecords = new Map<string, Manifest['files'][number]>(),
     cases = new Set<string>();

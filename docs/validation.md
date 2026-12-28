@@ -1,3 +1,11 @@
+## 1.9.0 — 2026-12-29
+
+- All 141 regression tests passed locally, with lint and formatting. New cases cover outputs that become source files, clearing the output directory, unreadable single-file mods, exact submitted source with CRLF and no final newline, diagnostic lines, the single `mod list` lookup with its fallback and a changed ID, and the blank field in the sidebar.
+- With no output directory, all 77 mods in m417z/my-windhawk-mods were read byte-for-byte. Verify passed for two of them with the installed Windhawk compiler, including one that uses `__has_include`.
+- On Windhawk 2.0.0-beta.1, checking six mod IDs made one `mod list` call and matched the individual reads, including one mod that wasn't installed. With 126 mods installed, the list took 0.6–0.8 s against 5.4 s for 77 parallel reads.
+- All nine VS Code host checks passed, including the native Windhawk parser and bundled Discover renderer. Chromium passed the sidebar workflows and the pinned Draft preview.
+- Installing a single-file mod into a real Windhawk was not exercised; tests cover it with a fake CLI.
+
 ## 1.8.1 — 2026-12-08
 
 - All 131 regression tests passed locally. The installed-state cases cover new entries in After Save and Manual modes, explicit discovery, ID changes, missing mods, read errors, and a late reply after an ID changes away and back.

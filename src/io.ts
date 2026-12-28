@@ -57,6 +57,7 @@ export async function loadProject(root: string): Promise<Project> {
   }
   const canonical = await fs.realpath(root);
   for (const directory of [config.sourceDirectory, config.outputDirectory]) {
+    if (directory === null) continue;
     const target = path.resolve(root, directory);
     let current = target;
     while (contained(root, current)) {
@@ -81,7 +82,8 @@ export async function loadProject(root: string): Promise<Project> {
 export async function initializeProject(root: string): Promise<Project> {
   const project = await loadProject(root);
   await fs.mkdir(path.join(root, project.config.sourceDirectory), { recursive: true });
-  await fs.mkdir(path.join(root, project.config.outputDirectory), { recursive: true });
+  if (project.config.outputDirectory)
+    await fs.mkdir(path.join(root, project.config.outputDirectory), { recursive: true });
   try {
     await fs.writeFile(
       path.join(root, 'windhawk-amalgamation.json'),
@@ -190,6 +192,7 @@ export async function commitRestore(
     existing.set(relative, previous);
   }
   // Validate the output directory as a parent before staging anything.
+  if (!result.manifest.config.outputDirectory) throw new Error('Recovery requires an output directory.');
   await assertSafeDestination(destination, result.manifest.config.outputDirectory + '/.wham-probe');
   await fs.mkdir(destination, { recursive: true });
   const stage = path.join(destination, '.wham-stage-' + randomUUID());

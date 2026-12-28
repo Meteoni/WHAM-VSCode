@@ -11,6 +11,7 @@ export interface DetailsData {
   entry: string;
   source: string;
   parsed: ParsedModSource;
+  hasOutput: boolean;
   outputBlocked?: boolean;
 }
 
@@ -45,6 +46,7 @@ export function createDetailsView(
   const previewContext = () => ({
     type: 'context',
     draftRevision: createHash('sha256').update(data.source).update(JSON.stringify(data.parsed)).digest('hex'),
+    hasOutput: data.hasOutput,
     outputBlocked: data.outputBlocked,
     modId: data.modId
   });

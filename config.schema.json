@@ -6,7 +6,7 @@
   "properties": {
     "formatVersion": { "const": 1, "default": 1 },
     "sourceDirectory": { "type": "string", "default": "src", "description": "Portable path relative to project root." },
-    "outputDirectory": { "type": "string", "default": "output", "description": "Must not overlap sourceDirectory." },
+    "outputDirectory": { "type": ["string", "null"], "minLength": 1, "default": "output", "description": "Use null for finished mods. Otherwise must not overlap sourceDirectory." },
     "entries": { "type": "array", "items": { "type": "string" }, "default": ["**/*.cpp"], "description": "Entry globs relative to sourceDirectory." },
     "exclude": { "type": "array", "items": { "type": "string" }, "default": [] },
     "includeDirectories": { "type": "array", "items": { "type": "string" }, "default": ["src"], "description": "Ordered search directories relative to project root." },

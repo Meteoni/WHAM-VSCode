@@ -19,7 +19,7 @@ export type CompileStatus = 'current' | 'uncompiled' | 'unknown';
 
 export interface EntryState {
   path: string;
-  output: string;
+  output?: string;
   status: EntryStatus;
   message?: string;
   metadata?: ModMetadata;
@@ -80,8 +80,8 @@ export interface ProjectState {
 }
 
 /** Windows paths compare case-insensitively; elsewhere paths are exact. */
-export const sameFile = (left: string, right: string) =>
-  process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+export const sameFile = (left: string | undefined, right: string) =>
+  left !== undefined && (process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right);
 /** Case-insensitive key for installation-scoped state (Windhawk runs on Windows). */
 export const pathKey = (root: string) => path.resolve(root).toLowerCase();
 /** One key per installed mod, shared by every project that builds it. */

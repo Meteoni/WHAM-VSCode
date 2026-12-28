@@ -46,7 +46,7 @@
             <div class="toolbar"><button type="submit" class="primary">Save preferences</button></div><p id="computer-status" role="status"></p>
           </form>
           <form id="config" hidden>
-            <label>Source directory<input name="sourceDirectory" required></label><label>Output directory<input name="outputDirectory" required></label>
+            <label>Source directory<input name="sourceDirectory" required></label><label>Output directory <small>Leave blank if your files are already finished mods. WHAM compiles them directly and writes no output.</small><input name="outputDirectory"></label>
             <label>Entry globs <small>One per line, relative to source</small><textarea name="entries" rows="2"></textarea></label>
             <label>Excluded globs<textarea name="exclude" rows="2"></textarea></label>
             <label>Include directories <small>One per line, relative to project</small><textarea name="includeDirectories" rows="2"></textarea></label>

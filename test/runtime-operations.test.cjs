@@ -59,7 +59,7 @@ function projectState(name = 'project') {
 }
 
 /** Runtime operations over `projects`, with fake Windhawk tools that record every call. */
-function harness(projects, tools = {}) {
+function harness(projects, tools = {}, enqueue) {
   const events = { informed: [], errors: [], logs: [], cli: [], snapshots: {} };
   let generation;
   const runtime = createRuntimeOperations({
@@ -72,12 +72,14 @@ function harness(projects, tools = {}) {
     promptCompiler: async () => undefined,
     saveRelevant: async () => true,
     // Generation itself is the pipeline's job; here it just provides the saved snapshot.
-    enqueue: async state => {
-      for (const entry of state.entries.values()) {
-        entry.result = generation ??= await generated();
-        entry.status = 'current';
-      }
-    },
+    enqueue:
+      enqueue ??
+      (async state => {
+        for (const entry of state.entries.values()) {
+          entry.result = generation ??= await generated();
+          entry.status = 'current';
+        }
+      }),
     refreshDraft: async () => {},
     refreshEditorConfiguration: async () => {},
     installationPreferences: state => state.windhawk.installationPreferences,
@@ -313,4 +315,69 @@ test('an earlier lookup cannot replace installed state after an ID changes away 
   assert.equal(entry.installed.config.libraryFileName, 'new.dll');
   assert.equal(entry.runtime.enabled, true);
   assert.equal(entry.runtime.checkingInstalled, undefined);
+});
+
+for (const scenario of ['success', 'failure', 'ID change']) {
+  test('batched installed lookup: ' + scenario, async () => {
+    const { state, entry } = projectState();
+    const other = projectState('other').entry;
+    other.runtime.id = 'local@other';
+    state.entries.set(other.path, other);
+    const calls = [];
+    const { runtime } = harness([state], {
+      runWindhawkCli: async (_root, args) => {
+        calls.push(args);
+        if (scenario === 'failure') throw new Error('unsupported');
+        return [{ id: 'local@demo-mod', config: { disabled: false } }];
+      },
+      readInstalledMod: async (_root, id) => {
+        calls.push(id);
+        return { config: null };
+      }
+    });
+    const pending = runtime.refreshInstalled(state, [entry, other]);
+    if (scenario === 'ID change') entry.runtime.id = 'local@changed';
+    await pending;
+    assert.deepEqual(calls, [['mod', 'list'], ...(scenario === 'failure' ? ['local@demo-mod', 'local@other'] : [])]);
+    assert.deepEqual(other.installed, { config: null });
+    assert.equal(entry.runtime.enabled, scenario === 'success');
+    if (scenario === 'ID change') assert.equal(entry.installed, undefined);
+  });
+}
+
+test('finished mods compile verbatim, map diagnostics and track saved edits', async () => {
+  const { state, entry } = projectState();
+  state.project.config = validateConfig({ outputDirectory: null });
+  let source = metadata.replaceAll('\n', '\r\n') + '#if __has_include(<cxxabi.h>)\r\n#endif\r\n#pragma once';
+  const access = { identity: async file => file, read: async () => Buffer.from(source) };
+  const save = async () => {
+    entry.result = entry.draft = await generateEntry(state.project, entry.path, access);
+  };
+  let submitted;
+  const { runtime } = harness(
+    [state],
+    {
+      readInstalledMod: async () => ({ config: { disabled: true, libraryFileName: 'demo.dll' } }),
+      runWindhawkCli: async (_root, _args, input) => {
+        submitted = input;
+        return { id: entry.runtime.id, config: { libraryFileName: 'demo.dll' } };
+      }
+    },
+    save
+  );
+  await runtime.compileMod(state, entry);
+  assert.equal(submitted, source);
+  assert.deepEqual([...entry.result.dependencies.keys()], [entry.path]);
+  assert.deepEqual(mapCompilerDiagnostics('<stdin>:6:1: error: broken', entry.result), [
+    { path: entry.path, line: 5, severity: 'error', message: 'broken' }
+  ]);
+  source += '\r\nint edit;';
+  await save();
+  runtime.updateCompileStatus(state, entry);
+  assert.equal(entry.runtime.compileStatus, 'uncompiled');
+  await runtime.compileMod(state, entry);
+  assert.equal(entry.runtime.compileStatus, 'current');
+  state.project.config = validateConfig({});
+  await save();
+  assert.match(entry.result.diagnostics[0].message, /__has_include/);
 });

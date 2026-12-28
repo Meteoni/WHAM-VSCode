@@ -1,5 +1,11 @@
 # Changes
 
+## 1.9.0
+
+- Leave Output directory blank to compile, test, verify and preview finished mods directly.
+- WHAM preserves previous outputs that become source files when the project layout changes.
+- Checking several installed mods uses one Windhawk CLI call, with individual lookups as a fallback.
+
 ## 1.8.1
 
 - The read-only Draft preview loads README images from their original HTTPS URLs first. Eligible Imgur and raw GitHub images retry once through Windhawk’s mirror.

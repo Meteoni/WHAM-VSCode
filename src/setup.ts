@@ -189,7 +189,9 @@ export async function setupProject(
     }
   }
   await appendIgnoreRules(project, [
-    ...(options.ignoreOutput !== false ? [`/${project.config.outputDirectory}/`] : []),
+    ...(project.config.outputDirectory && options.ignoreOutput !== false
+      ? [`/${project.config.outputDirectory}/`]
+      : []),
     ...localEditorFiles.map(file => '/' + file)
   ]);
   return { ...project, gitInitialized };
@@ -355,8 +357,11 @@ export async function editorConfiguration(
     'editor.detectIndentation': false
   };
   settings = edit(settings, [[['[cpp]'], cppSettings]]);
+  if (project.config.outputDirectory)
+    settings = edit(settings, [
+      [['search.exclude'], { ...(existingSettings['search.exclude'] ?? {}), [project.config.outputDirectory]: true }]
+    ]);
   settings = edit(settings, [
-    [['search.exclude'], { ...(existingSettings['search.exclude'] ?? {}), [project.config.outputDirectory]: true }],
     [['files.associations'], { ...(existingSettings['files.associations'] ?? {}), '*.wh.cpp': 'cpp', '*.h': 'cpp' }]
   ]);
   const formatFile = await read('.clang-format');
@@ -489,18 +494,20 @@ export async function editorConfiguration(
           )
         )
       );
-      const outputConfig = project.config.outputDirectory + '/.clangd';
-      result.set(
-        outputConfig,
-        Buffer.from(
-          replaceManagedSection(
-            await read(outputConfig),
-            'WHAM output index configuration',
-            { Index: { Background: 'Skip' } },
-            'Damaged WHAM output index section.'
+      if (project.config.outputDirectory) {
+        const outputConfig = project.config.outputDirectory + '/.clangd';
+        result.set(
+          outputConfig,
+          Buffer.from(
+            replaceManagedSection(
+              await read(outputConfig),
+              'WHAM output index configuration',
+              { Index: { Background: 'Skip' } },
+              'Damaged WHAM output index section.'
+            )
           )
-        )
-      );
+        );
+      }
     }
     settings = edit(settings, [
       [['C_Cpp.intelliSenseEngine'], input.integration === 'clangd' ? 'disabled' : 'default']

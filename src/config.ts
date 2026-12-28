@@ -57,11 +57,13 @@ export function validateConfig(input: unknown): Configuration {
   for (const key of Object.keys(config)) if (!allowed.has(key)) throw new Error(`Unknown configuration field: ${key}`);
   if (config.formatVersion !== 1) throw new Error('Unsupported configuration formatVersion.');
   portablePath(config.sourceDirectory);
-  portablePath(config.outputDirectory);
-  const source = config.sourceDirectory.toLowerCase(),
-    output = config.outputDirectory.toLowerCase();
-  if (source === output || source.startsWith(output + '/') || output.startsWith(source + '/'))
-    throw new Error('Source and output directories must not overlap.');
+  if (config.outputDirectory !== null) {
+    portablePath(config.outputDirectory);
+    const source = config.sourceDirectory.toLowerCase(),
+      output = config.outputDirectory.toLowerCase();
+    if (source === output || source.startsWith(output + '/') || output.startsWith(source + '/'))
+      throw new Error('Source and output directories must not overlap.');
+  }
   for (const key of ['entries', 'exclude', 'includeDirectories', 'externalIncludes'] as const) {
     if (
       !Array.isArray(config[key]) ||
@@ -104,16 +106,18 @@ export async function discoverEntries(project: Project, files: FileAccess): Prom
       );
     })
     .sort();
+  if (project.config.outputDirectory === null) return entries;
   const outputs = new Map<string, string>();
   for (const entry of entries) {
-    const output = outputPath(project, entry).toLowerCase();
+    const output = outputPath(project, entry)!.toLowerCase();
     if (outputs.has(output)) throw new Error(`Output collision: ${outputs.get(output)} and ${entry}`);
     outputs.set(output, entry);
   }
   return entries;
 }
 
-export function outputPath(project: Project, entry: string): string {
+export function outputPath(project: Project, entry: string): string | undefined {
+  if (project.config.outputDirectory === null) return undefined;
   const source = path.resolve(project.root, project.config.sourceDirectory);
   if (!contained(source, entry)) throw new Error('Entry is outside the source directory.');
   const relative = path.relative(source, entry).replace(/(?:\.wh)?\.cpp$/i, '.wh.cpp');
