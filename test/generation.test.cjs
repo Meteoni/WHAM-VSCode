@@ -315,3 +315,16 @@ test('debounced work does nothing once the project is removed', async () => {
     await p.cleanup();
   }
 });
+
+test('refresh preserves a previous output that became a source', async t => {
+  const p = await project({ 'src/a.cpp': 'int a;' }, { outputDirectory: 'mods' });
+  t.after(p.cleanup);
+  await p.pipeline.enqueue(p.state);
+  const file = 'mods/a.wh.cpp';
+  const bytes = await fs.readFile(p.at(file));
+  await p.write('windhawk-amalgamation.json', JSON.stringify({ ...defaults, sourceDirectory: 'mods' }));
+  await p.pipeline.refresh(p.state);
+  assert.deepEqual(await fs.readFile(p.at(file)), bytes);
+  assert.ok(p.entry(file));
+  assert.equal(p.hashes[p.at(file)], undefined);
+});

@@ -150,7 +150,12 @@ export function createGenerationPipeline(host: GenerationHost, storedHashes: Rec
       const stillExists = entries.includes(previous.path);
       const nextOutput = stillExists ? outputPath(state.project, previous.path) : undefined;
       if (stillExists && nextOutput === previous.output) continue;
+      state.entries.delete(previous.path);
       const output = previous.output;
+      if (contained(path.join(state.project.root, state.project.config.sourceDirectory), output)) {
+        delete storedHashes[output];
+        continue;
+      }
       try {
         const existing = await fs.readFile(output);
         if (ownedOutput(existing, previous, state.project.root) && !host.isDirty(output)) {
@@ -162,7 +167,6 @@ export function createGenerationPipeline(host: GenerationHost, storedHashes: Rec
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') host.log(String(error));
       }
-      state.entries.delete(previous.path);
     }
     for (const entry of entries)
       if (!state.entries.has(entry))
