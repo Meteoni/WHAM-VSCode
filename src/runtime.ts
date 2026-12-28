@@ -117,6 +117,21 @@ export function createRuntimeOperations(host: RuntimeHost) {
   const refreshInstalled = async (state: ProjectState, entries: EntryState[]) => {
     const installation = state.windhawk;
     if (stopped(state) || !installation || state.editor.installationPath !== installation.root) return;
+    const list =
+      installation.cli && entries.filter(entry => entry.runtime?.id).length > 1
+        ? tools
+            .runWindhawkCli(installation.root, ['mod', 'list'])
+            .then(reply => {
+              const mods: Map<string, windhawk.InstalledMod> = new Map();
+              for (const { id, config } of reply.mods ?? reply) {
+                if (typeof id !== 'string' || typeof config?.disabled !== 'boolean')
+                  throw new Error('Unsupported mod list.');
+                mods.set(id, { config });
+              }
+              return mods;
+            })
+            .catch(() => undefined)
+        : undefined;
     let checking = false;
     const reads = entries.map(async entry => {
       if (!entry.runtime) return;
@@ -131,7 +146,8 @@ export function createRuntimeOperations(host: RuntimeHost) {
           checking = true;
         }
         try {
-          installed = await tools.readInstalledMod(installation.root, id);
+          const mods = list && (await list);
+          installed = mods ? (mods.get(id) ?? { config: null }) : await tools.readInstalledMod(installation.root, id);
         } catch (error) {
           readError = (error as Error).message;
         }

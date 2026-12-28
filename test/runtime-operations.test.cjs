@@ -314,3 +314,31 @@ test('an earlier lookup cannot replace installed state after an ID changes away 
   assert.equal(entry.runtime.enabled, true);
   assert.equal(entry.runtime.checkingInstalled, undefined);
 });
+
+for (const scenario of ['success', 'failure', 'ID change']) {
+  test('batched installed lookup: ' + scenario, async () => {
+    const { state, entry } = projectState();
+    const other = projectState('other').entry;
+    other.runtime.id = 'local@other';
+    state.entries.set(other.path, other);
+    const calls = [];
+    const { runtime } = harness([state], {
+      runWindhawkCli: async (_root, args) => {
+        calls.push(args);
+        if (scenario === 'failure') throw new Error('unsupported');
+        return [{ id: 'local@demo-mod', config: { disabled: false } }];
+      },
+      readInstalledMod: async (_root, id) => {
+        calls.push(id);
+        return { config: null };
+      }
+    });
+    const pending = runtime.refreshInstalled(state, [entry, other]);
+    if (scenario === 'ID change') entry.runtime.id = 'local@changed';
+    await pending;
+    assert.deepEqual(calls, [['mod', 'list'], ...(scenario === 'failure' ? ['local@demo-mod', 'local@other'] : [])]);
+    assert.deepEqual(other.installed, { config: null });
+    assert.equal(entry.runtime.enabled, scenario === 'success');
+    if (scenario === 'ID change') assert.equal(entry.installed, undefined);
+  });
+}
